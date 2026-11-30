@@ -1,6 +1,6 @@
 ---
 name: synopsys
-description: "Use this skill when running Synopsys EDA jobs on the gpu cluster: VCS, Verdi, Design Compiler, Fusion Compiler, PrimeTime, Formality, Library Compiler, SpyGlass, VC Static, VIP and the all-in-one KasmVNC desktop, including license checkout, PDK mounting and job submission in the `synopsys` namespace."
+description: "Use this skill when running Synopsys EDA jobs on the gpu cluster: VCS, Verdi, Design Compiler, Fusion Compiler, PrimeTime, Formality, Library Compiler, SpyGlass, VC Static, VIP, the all-in-one KasmVNC desktop and the Bun agent runtime, including license checkout, PDK mounting and job submission in the `synopsys` namespace."
 ---
 
 # Synopsys EDA
@@ -10,6 +10,7 @@ description: "Use this skill when running Synopsys EDA jobs on the gpu cluster: 
 | Image | Tool | Entry point |
 | --- | --- | --- |
 | `local.io/synopsys/synopsys:2025.06` | all tools, VIP, open PDKs and a KasmVNC desktop | `eda-vnc` |
+| `local.io/synopsys/synopsys:2025.06-agent` | all tools, VIP, open PDKs and Bun, no desktop | `bun run /agent/main.ts` |
 | `local.io/synopsys/vcs:2025.06-SP1`, `:2023.12-SP2` | VCS | `vcs` |
 | `local.io/synopsys/verdi:2025.06-SP1`, `:2023.12-SP2` | Verdi | `verdi` |
 | `local.io/synopsys/dc:2025.06-SP4`, `:2022.12-SP7-3` | Design Compiler | `dc_shell` |
@@ -62,6 +63,24 @@ module avail
 - Run it with `nerdctl run` or apply the repository's `synopsys/2025.06/k8s/synopsys-vnc.yaml`.
 - The image bakes `/opt/pdk` (DC `.db` views) and `/opt/pdk/pristine`.
 - Variables, modules and the Kubernetes manifest: [desktop.md](references/desktop.md).
+
+## Agent
+
+`local.io/synopsys/synopsys:2025.06-agent` is the same image without XFCE/KasmVNC, plus the latest Bun. Its entry point is `bun run /agent/main.ts`, so mount a Bun agent project at `/agent` and run it:
+
+```bash
+nerdctl run -it --rm \
+  -e SNPSLMD_LICENSE_FILE=2700@license \
+  -e LM_LICENSE_FILE=2700@license \
+  -e HOME=/tmp \
+  -v "$PWD:/agent" -v /data2:/data2 \
+  local.io/synopsys/synopsys:2025.06-agent
+```
+
+- Arguments after the image name are forwarded to `main.ts`; `--entrypoint /bin/bash` gives a shell. There is no VNC, no X server and no port.
+- Tools are selected exactly as on the desktop image, in the same shell command: `bash -lc 'module load dc; dc_shell -f run.tcl'`.
+- `PDK_ROOT`, `PDK` and `DESIGNWARE_HOME` are image `ENV`; `/opt/pdk` and `/opt/pdk/pristine` are baked in.
+- Run it as a Job with `synopsys/2025.06-agent/k8s/synopsys-agent-job.yaml`; details in [`../../synopsys/2025.06-agent/README.md`](../../synopsys/2025.06-agent/README.md).
 
 ## VIP
 

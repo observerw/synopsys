@@ -34,11 +34,12 @@ A push to `main` builds the images whose sources it touched:
 
 | Changed path | Images rebuilt |
 | --- | --- |
-| `base/Containerfile.build` | `build`, then every image built on it (`scl`, `vcs`, `verdi`, `lc`, `spyglass`, `fm`, `pt`, `dc`, `fc`, `vcst`, `vip`, and `synopsys` through the product images) |
-| `base/Containerfile.runtime` | `runtime`, then every image built on it (`vcs`, `verdi`, `lc`, `spyglass`, `fm`, `pt`, `dc`, `fc`, `vcst`, and `synopsys`; `scl` and `vip` do not use it) |
-| `<product>/<version>/` | that image; `synopsys` too when the release is one it copies (the `FROM` list in `synopsys/2025.06/Containerfile`) |
-| `vip/2023.12/`, `ciel/` | that image, plus `synopsys` |
+| `base/Containerfile.build` | `build`, then every image built on it (`scl`, `vcs`, `verdi`, `lc`, `spyglass`, `fm`, `pt`, `dc`, `fc`, `vcst`, `vip`, and `synopsys`/`synopsys-agent` through the product images) |
+| `base/Containerfile.runtime` | `runtime`, then every image built on it (`vcs`, `verdi`, `lc`, `spyglass`, `fm`, `pt`, `dc`, `fc`, `vcst`, `synopsys` and `synopsys-agent`; `scl` and `vip` do not use it) |
+| `<product>/<version>/` | that image; `synopsys` and `synopsys-agent` too when the release is one they copy (the `FROM` lists in `synopsys/2025.06/Containerfile` and `synopsys/2025.06-agent/Containerfile`) |
+| `vip/2023.12/`, `ciel/` | that image, plus `synopsys` and `synopsys-agent` |
 | `synopsys/2025.06/` | `synopsys` only |
+| `synopsys/2025.06-agent/` | `synopsys-agent` only |
 | `.github/` | nothing; the run only exercises the workflow itself |
 
 The tools matrix has one entry per **built release**, so `vcs` and `verdi`
@@ -58,7 +59,10 @@ scratch`, so a base Containerfile change does not rebuild it.
 Because `synopsys` is assembled from the product images it runs as its own job
 with `needs: [tools, vip, ciel]`, after those have finished. The product jobs
 that skipped their build (nothing changed) leave the image already in the
-registry, which is what the assembly consumes.
+registry, which is what the assembly consumes. `synopsys-agent` is the same
+assembly without the desktop stack plus Bun, so it is a second job with the
+same `needs` and the same source images; a push selects the two independently
+by directory (`synopsys/2025.06/` and `synopsys/2025.06-agent/`).
 
 ## Manual dispatch
 
@@ -67,7 +71,8 @@ change (pick a product, or `all` for the two bases followed by every tool):
 
 - the job pods read `SOURCE_DIR` directly, so the payloads have to be in
   place on that checkout before the run (`synopsys/2025.06/` needs only
-  `synopsys/2025.06/fetch-kasmvnc.sh` for the KasmVNC RPM);
+  `synopsys/2025.06/fetch-kasmvnc.sh` for the KasmVNC RPM;
+  `synopsys/2025.06-agent/` stages no host file);
 - the build refuses to run if the tracked files of the selected product differ
   from the pushed/dispatched commit (`allow_dirty` overrides that on dispatch);
 - every image gets a registry cache (`<image>-cache`), so a rebuild only redoes

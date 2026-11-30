@@ -21,9 +21,11 @@ name: Build EDA images
 # (<tool dir>/smoke.sh), so a rebuilt image whose tool cannot start fails the
 # build before it is pushed; the synopsys assembly then never sees it.
 #
-# synopsys/ is assembled from the product images instead of installing the
-# tools again, so it is not part of the tools matrix: it runs last, after
-# tools, vip and ciel, and copies their trees out of the registry.
+# synopsys/ and synopsys-agent/ are assembled from the product images instead
+# of installing the tools again, so they are not part of the tools matrix: they
+# run last, after tools, vip and ciel, and copy their trees out of the
+# registry.  The agent variant is the same assembly without the desktop stack,
+# plus Bun.
 on:
   push:
     branches: [main]
@@ -62,6 +64,7 @@ on:
           - fc
           - vcst
           - synopsys
+          - synopsys-agent
           - ciel
           - vip
         default: all
@@ -82,6 +85,9 @@ env:
   # Version label of the two open-PDK images.  Change it here and in the
   # manifests that reference the images (ciel/k8s/).
   CIEL_VERSION: "2026.11"
+  # Bun source image of the agent assembly.  `1` is the latest stable 1.x, so
+  # each build picks up releases; pin an exact tag to freeze it.
+  BUN_IMAGE: "oven/bun:1"
   # Read by .github/scripts/select-products.sh: the dispatch product, and the
   # previous tip of a push (empty outside push events).
   PRODUCT: ${{ inputs.product }}
@@ -482,6 +488,68 @@ jobs:
             --opt filename=Containerfile \
             --opt "build-arg:EDABASE=${REGISTRY}/${NAMESPACE}" \
             --opt "build-arg:CIEL_VERSION=${CIEL_VERSION}" \
+            --import-cache "type=registry,ref=${image}-cache" \
+            --export-cache "type=registry,ref=${image}-cache,mode=min" \
+            --output "type=image,name=${image},push=true,compression=zstd,oci-mediatypes=true"
+
+          echo "pushed ${image}"
+
+  # The agent variant is the same assembly with the desktop stack removed and
+  # Bun added.  It copies the same product trees, VIP and PDKs, so it runs
+  # after the same jobs.  Unlike the desktop assembly it stages no host file:
+  # Bun comes from BUN_IMAGE, which BuildKit pulls at build time.
+  synopsys-agent:
+    name: synopsys:2025.06-agent
+    runs-on: ubuntu-latest
+    needs: [tools, vip, ciel]
+    container:
+      image: moby/buildkit:v0.34.1
+    steps:
+      - name: Check sources
+        shell: sh
+        run: |
+          set -eu
+          source_dir=${SOURCE_DIR:?repository variable SOURCE_DIR is not set}
+          sh "${source_dir}/.github/scripts/ci-config.sh"
+          # Same source images as the desktop assembly; a change to any of
+          # them changes what this image is assembled from.
+          deps='vcs/2025.06-SP1:verdi/2025.06-SP1:lc/2025.06:spyglass/2025.06:fm/2025.06:pt/2025.06:dc/2025.06-SP4:fc/2025.06:vcst/2025.06-SP2:vip:ciel'
+          decision=$(sh "${source_dir}/.github/scripts/select-products.sh" \
+                          synopsys-agent synopsys/2025.06-agent runtime "${deps}")
+          [ "${decision}" = yes ] || exit 0
+
+          dir="${source_dir}/synopsys/2025.06-agent"
+          [ -d "${dir}" ] || { echo "missing source directory: ${dir}"; exit 1; }
+
+          dirt=$(git -c safe.directory="${source_dir}" -C "${source_dir}" \
+                   status --porcelain -- synopsys/2025.06-agent)
+          if [ -n "${dirt}" ]; then
+            echo "uncommitted changes under synopsys/2025.06-agent:"
+            echo "${dirt}"
+            [ '${{ inputs.allow_dirty }}' = true ] \
+              || { echo "refusing to build; commit the change, or dispatch with allow_dirty=true"; exit 1; }
+          fi
+
+      - name: Build and push
+        if: env.BUILD == 'yes'
+        shell: sh
+        run: |
+          set -eu
+          source_dir=${SOURCE_DIR:?repository variable SOURCE_DIR is not set}
+          dir="${source_dir}/synopsys/2025.06-agent"
+          image="${REGISTRY}/${NAMESPACE}/synopsys:2025.06-agent"
+
+          # EDABASE is the prefix of every source image in the Containerfile,
+          # CIEL_VERSION selects the two open-PDK images and BUN_IMAGE selects
+          # the Bun build-time base.
+          buildctl --addr "${BUILDKIT_ADDR}" build \
+            --frontend dockerfile.v0 \
+            --local "context=${dir}" \
+            --local "dockerfile=${dir}" \
+            --opt filename=Containerfile \
+            --opt "build-arg:EDABASE=${REGISTRY}/${NAMESPACE}" \
+            --opt "build-arg:CIEL_VERSION=${CIEL_VERSION}" \
+            --opt "build-arg:BUN_IMAGE=${BUN_IMAGE}" \
             --import-cache "type=registry,ref=${image}-cache" \
             --export-cache "type=registry,ref=${image}-cache,mode=min" \
             --output "type=image,name=${image},push=true,compression=zstd,oci-mediatypes=true"

@@ -1,0 +1,107 @@
+# Smoke test for the 2025.06-agent image.
+#
+#   kubectl -n synopsys apply -f synopsys/2025.06-agent/k8s/synopsys-agent-smoke.yaml
+#   kubectl -n synopsys logs -f job/synopsys-agent-smoke
+#
+# Checks every installed tree, the modulefiles, the PDK tree, Bun and the
+# default entry point, and that the desktop stack is really absent.  Version
+# probes of the tools are not run: the product images already probe their own
+# tools, and some of them need a license even for -version.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: synopsys-agent-smoke
+  namespace: synopsys
+  labels:
+    app: synopsys-agent-smoke
+    kueue.x-k8s.io/queue-name: synopsys
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 1800
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: synopsys-agent-smoke
+        kueue.x-k8s.io/queue-name: synopsys
+    spec:
+      restartPolicy: Never
+      nodeSelector:
+        kubernetes.io/arch: amd64
+      containers:
+        - name: smoke
+          image: local.io/synopsys/synopsys:2025.06-agent
+          imagePullPolicy: Always
+          command: ["/bin/bash", "-lc"]
+          args:
+            - |
+              set -euo pipefail
+
+              echo "===== trees ====="
+              test -d /opt/synopsys/vcs/X-2025.06-SP1
+              test -d /opt/synopsys/verdi/X-2025.06-SP1/platform/verdi_supp
+              test -d /opt/synopsys/syn/X-2025.06-SP4
+              test -d /opt/synopsys/fusioncompiler/X-2025.06
+              test -d /opt/synopsys/prime/X-2025.06
+              test -d /opt/synopsys/fm/X-2025.06
+              test -d /opt/synopsys/lc/X-2025.06
+              test -x /opt/synopsys/spyglass/X-2025.06/SPYGLASS_HOME/bin/spyglass
+              test -d /opt/synopsys/vc_static/X-2025.06-SP2
+              test -x /opt/synopsys/vc_static/X-2025.06-SP2/bin/vcf
+              test -d /opt/designware/vip/svt/amba_svt/V-2023.12
+              test -d /opt/designware/vip/svt/ecpri_svt/V-2023.12
+              test -d /opt/designware/vip/svt/memory_svt/V-2023.12
+              test -x /opt/designware/bin/dwh_install
+
+              echo "===== modules ====="
+              module avail 2>&1
+              for m in vcs verdi dc fc pt fm lc spyglass vcst; do
+                  module load "$m"
+                  module unload "$m"
+              done
+
+              echo "===== PDK ====="
+              echo "PDK_ROOT=$PDK_ROOT PDK=$PDK"
+              test -n "$PDK"
+              test -d "$PDK_ROOT/$PDK/libs.ref"
+              test -f "$PDK_ROOT/versions.json"
+              test -d "$PDK_ROOT/sky130A/libs.ref/sky130_fd_sc_hd/db"
+              test -f "$PDK_ROOT/pristine/versions.json"
+              test -d "$PDK_ROOT/pristine/sky130A/libs.ref"
+              test ! -d "$PDK_ROOT/pristine/sky130A/libs.ref/sky130_fd_sc_hd/db"
+
+              echo "===== bun ====="
+              command -v bun
+              command -v bunx
+              bun --version
+              bun --revision
+              printf 'console.log("BUN_SMOKE_OK", process.argv.slice(2).join(","))\n' > /tmp/smoke.ts
+              out=$(bun run /tmp/smoke.ts one two)
+              [ "${out}" = "BUN_SMOKE_OK one,two" ]
+
+              echo "===== entry point ====="
+              test -f /agent/main.ts
+              grep -q 'Mount a Bun agent project at /agent' /agent/main.ts
+              # Without a project mounted, the placeholder must exit non-zero.
+              if bun run /agent/main.ts >/tmp/agent.out 2>&1; then
+                  echo "placeholder /agent/main.ts unexpectedly succeeded"
+                  exit 1
+              fi
+
+              echo "===== no desktop ====="
+              test ! -e /etc/kasmvnc/kasmvnc.yaml
+              ! command -v vncserver
+              ! command -v kasmvncpasswd
+              ! command -v startxfce4
+              ! command -v Xvnc
+
+              echo "SYNOPSYS_AGENT_SMOKE_PASS"
+          env:
+            - name: SNPSLMD_LICENSE_FILE
+              value: 2700@license.synopsys.svc.cluster.local
+            - name: LM_LICENSE_FILE
+              value: 2700@license.synopsys.svc.cluster.local
+          resources:
+            requests:
+              cpu: "4"
+              memory: 16Gi

@@ -1,0 +1,8 @@
+# Build context: synopsys/2025.06-agent/
+#
+# Everything the Containerfile needs is COPYed from a source image (the product
+# trees, VIP, the PDKs), comes from the official Bun image, or is one of the
+# text files under modulefiles/, scripts/ and agent/.  Keep the files that are
+# not build inputs out of the context.
+README.md
+k8s/

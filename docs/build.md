@@ -36,7 +36,8 @@ cache: `buildctl --local context=` sends the product directory to the daemon
 before the first step is scheduled, so every build pays for the payload size
 (`fm` ~0.9 GB, `spyglass` ~1.2 GB, `lc` ~1.5 GB, `vcs` ~4.7 GB, `verdi` ~11.6 GB,
 `fc` ~12.5 GB, `pt` ~6.4 GB, `dc` ~17 GB, `vcst` ~30 GB; `synopsys/` only
-stages the 3 MB KasmVNC RPM, because its tool trees come out of the registry).
+stages the 3 MB KasmVNC RPM, because its tool trees come out of the registry;
+the `synopsys/2025.06-agent/` variant stages nothing at all).
 A daemon that still has the previous local-source snapshot only transfers
 changed files, but that does not survive a buildkitd restart or cache GC.
 
@@ -119,12 +120,20 @@ modulefiles under `/opt/modulefiles` instead of one global `PATH`/`LD_PRELOAD`,
 and the `CMD` starts KasmVNC + XFCE. See
 [`synopsys/2025.06/README.md`](../synopsys/2025.06/README.md).
 
+`synopsys/2025.06-agent/` is the same assembly for running Bun agents: the same
+tool trees, VIP, PDKs and modulefiles, but no XFCE/KasmVNC/X packages and no
+host-staged file. It copies the latest stable Bun from `oven/bun:1` (a build
+arg, so a mirror or exact tag can be substituted) and its `ENTRYPOINT` is
+`bun run /agent/main.ts`; the project is mounted at `/agent`. See
+[`synopsys/2025.06-agent/README.md`](../synopsys/2025.06-agent/README.md).
+
 ## Start probe
 
 Every tool image carries its own start probe and runs it as the final build
 step (`COPY smoke.sh /opt/eda-smoke/smoke.sh` then `RUN ... smoke.sh` in that
 tool's Containerfile), so an image whose tool cannot start fails the build
-before it is pushed and the `synopsys` assembly never consumes it. The probe
+before it is pushed and the `synopsys`/`synopsys-agent` assemblies never
+consume it. The probe
 lives next to the tool (`dc/2025.06-SP4/smoke.sh`, `fc/2025.06/smoke.sh`, ...)
 and drives the tool's own Tcl shell with a short script that prints
 `EDA_SMOKE_OK` and exits. Reaching it proves the wrapper, the bundled libraries

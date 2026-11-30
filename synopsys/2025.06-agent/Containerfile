@@ -1,0 +1,215 @@
+# syntax=docker/dockerfile:1
+#
+# Synopsys EDA agent runtime (tag 2025.06-agent):
+#
+#   same tool trees as synopsys/2025.06, the same VIP tree and open PDKs, the
+#   same modulefiles, the latest stable Bun, and no desktop stack:
+#
+#   VCS             X-2025.06-SP1
+#   Verdi           X-2025.06-SP1 (+ verdi_supp)
+#   Design Compiler X-2025.06-SP4 (product `syn`)
+#   Fusion Compiler X-2025.06
+#   PrimeTime       X-2025.06 (product `prime`)
+#   Formality       X-2025.06 (product `fm`)
+#   Library Compiler X-2025.06
+#   SpyGlass        X-2025.06
+#   VC Static / VC Formal X-2025.06-SP2 (vc_static + impl)
+#   VIP             V-2023.12 (library19 + ecpri + memory)
+#   Open PDKs       current CIEL release (CIEL_VERSION; sky130, gf180mcu, ihp-sg13, freepdk45; -dc views)
+#   Bun             latest stable 1.x (oven/bun:1 at build time)
+#
+# This image is the 2025.06 assembly without the desktop facility: no XFCE, no
+# KasmVNC, no X server, no VNC port, no desktop fonts and no GUI helpers.  It
+# is meant to be the container an agent runs in, so the only entry point is
+#
+#   bun run /agent/main.ts
+#
+# A Bun project mounted at /agent replaces the placeholder this image ships.
+# See README.md for the mount and for how an agent selects a tool through the
+# modulefiles.
+#
+# Nothing is installed from the vendor delivery: every tool tree is copied out
+# of the image that already installed and patched it, VIP out of `vip/` and the
+# PDK trees out of the two `ciel-pdk`/`ciel-pdk-dc` images.  Unlike the desktop
+# image, this build needs no file from the host: Bun comes from its official
+# image.
+#
+# The license is checked out from the cluster SCL/FlexLM server; no daemon and
+# no license file live in the image.
+#
+# The runtime base comes from base/ (see base/Containerfile.runtime).
+ARG EDABASE=local.io/synopsys
+ARG RUNTIME_IMAGE=${EDABASE}/runtime:8.10
+# Set by CI from the workflow's CIEL_VERSION; local builds must pass it too.
+ARG CIEL_VERSION
+# Bun is copied out of the official image, so `1` is whatever the latest
+# stable 1.x is when the build runs.  Pin an exact tag (or point at a registry
+# mirror) when a build must be reproducible or Docker Hub is not reachable.
+ARG BUN_IMAGE=oven/bun:1
+
+# Source images.  Naming them as stages keeps the version tags in one place and
+# makes the COPY steps below read as the assembly they are.  These images must
+# already be in the registry: the CI builds this one after `tools`, `vip` and
+# `ciel`.
+FROM ${EDABASE}/vcs:2025.06-SP1 AS vcs
+FROM ${EDABASE}/verdi:2025.06-SP1 AS verdi
+FROM ${EDABASE}/dc:2025.06-SP4 AS dc
+FROM ${EDABASE}/fc:2025.06 AS fc
+FROM ${EDABASE}/pt:2025.06 AS pt
+FROM ${EDABASE}/fm:2025.06 AS fm
+FROM ${EDABASE}/lc:2025.06 AS lc
+FROM ${EDABASE}/spyglass:2025.06 AS spyglass
+FROM ${EDABASE}/vcst:2025.06-SP2 AS vcst
+FROM ${EDABASE}/vip:2023.12 AS vip
+FROM ${EDABASE}/ciel-pdk:${CIEL_VERSION} AS pdk
+FROM ${EDABASE}/ciel-pdk-dc:${CIEL_VERSION} AS pdk-dc
+FROM ${BUN_IMAGE} AS bun
+
+FROM ${RUNTIME_IMAGE}
+
+# Redeclared after FROM so the value is usable in the LABEL below.
+ARG BUN_IMAGE
+
+LABEL org.opencontainers.image.title="Synopsys EDA agent runtime" \
+      org.opencontainers.image.description="VCS, Verdi, Design Compiler, Fusion Compiler, PrimeTime, Formality, Library Compiler, SpyGlass, VC Static/VC Formal, VIP and the open PDKs in one module-managed image for running Bun agents (no desktop)" \
+      com.synopsys.vcs.version="X-2025.06-SP1" \
+      com.synopsys.verdi.version="X-2025.06-SP1" \
+      com.synopsys.syn.version="X-2025.06-SP4" \
+      com.synopsys.fusioncompiler.version="X-2025.06" \
+      com.synopsys.prime.version="X-2025.06" \
+      com.synopsys.fm.version="X-2025.06" \
+      com.synopsys.lc.version="X-2025.06" \
+      com.synopsys.spyglass.version="X-2025.06" \
+      com.synopsys.vc_static.version="X-2025.06-SP2" \
+      com.synopsys.vip.version="V-2023.12" \
+      com.synopsys.bun.image="${BUN_IMAGE}"
+
+# SYNOPSYS and DESIGNWARE_HOME are shared roots, not tool environments; the
+# modulefiles add each product's bin directory and private library settings.
+# Two things are not modules because they add no LD_* setting and no tool to
+# pick: the PDK (only the variant name PDK next to PDK_ROOT) and VIP (a compile
+# tree, whose bin/ holds just the dwh_install setup helpers).  Both are plain
+# image ENV, so every shell has them.  PDK_ROOT=/opt/pdk carries the DC .db
+# views; the pristine tree is /opt/pdk/pristine.
+ENV SYNOPSYS=/opt/synopsys \
+    DESIGNWARE_HOME=/opt/designware \
+    PDK_ROOT=/opt/pdk \
+    PDK=sky130A \
+    PATH=/opt/designware/bin:$PATH \
+    MODULEPATH=/opt/modulefiles
+
+# --- the trees, as installed and patched by their own images ---------------
+# Each source image already applied its runtime fixes (libk5crypto/libcrypto
+# removal for fc/pt/fm/lc, verdi_supp integration for verdi, ValidationTool
+# validation everywhere), so nothing has to be installed or checked here.
+#
+# The order is not cosmetic: a changed source image invalidates every COPY
+# after it, so the large tool trees go last, smallest first, and the two
+# standalone images (PDK, VIP) go first.
+#
+# Both trees of the same open-PDK release are baked in under PDK_ROOT, because
+# they are used in different places:
+#
+#   /opt/pdk           the tree with the typical-corner Design Compiler .db
+#                      views; PDK_ROOT points here and PDK names the variant.
+#   /opt/pdk/pristine  the pristine tree, exactly as the release publishes it,
+#                      with no .db views.  Point PDK_ROOT here for a flow that
+#                      must see the upstream tree untouched.
+#
+# Each tree is a scratch image whose root filesystem is that PDK root.
+COPY --from=pdk-dc / /opt/pdk
+COPY --from=pdk    / /opt/pdk/pristine
+
+# `vip/` is a scratch image whose root filesystem is DESIGNWARE_HOME.
+COPY --from=vip / /opt/designware
+
+COPY --from=fm    /opt/synopsys/fm             /opt/synopsys/fm
+COPY --from=spyglass /opt/synopsys/spyglass    /opt/synopsys/spyglass
+COPY --from=lc    /opt/synopsys/lc             /opt/synopsys/lc
+COPY --from=vcs   /opt/synopsys/vcs            /opt/synopsys/vcs
+COPY --from=pt    /opt/synopsys/prime          /opt/synopsys/prime
+COPY --from=verdi /opt/synopsys/verdi          /opt/synopsys/verdi
+COPY --from=fc    /opt/synopsys/fusioncompiler /opt/synopsys/fusioncompiler
+COPY --from=dc    /opt/synopsys/syn            /opt/synopsys/syn
+COPY --from=vcst  /opt/synopsys/vc_static      /opt/synopsys/vc_static
+
+# --- runtime packages ------------------------------------------------------
+# The desktop image's XFCE/KasmVNC packages are deliberately absent.  What is
+# left is what the tool trees and an agent need:
+#
+#   * perl for the VCS UVM/VIP setup helpers, and gcc/g++/make/binutils plus
+#     glibc-devel for the VCS DPI/UVM flow and the VC Formal VCS reader;
+#   * bc and time provide the `dc` and `/usr/bin/time` that VCS and VC Formal
+#     shell out to;
+#   * xcb-util* and libxkbcommon* are the Qt 5 xcb platform plugin dependencies
+#     that `verdi/` installs on top of runtime (Verdi's dlCheck loads them even
+#     for `verdi -id`); they are the only X clients kept, there is no server;
+#   * environment-modules provides the `module` shell function that selects a
+#     tool from /opt/modulefiles;
+#   * git/curl/openssh-clients/rsync/jq/ripgrep/fzf/tree/file/patch/unzip and
+#     the debugging tools are what an agent uses to read a project, fetch its
+#     own dependencies and inspect a failing run.
+#
+# Keep this layer after the copies so a package change does not invalidate the
+# ~200 GB of copied trees.  EPEL is pointed at the Tencent mirror because
+# AlmaLinux 8.10 is EOL (same EPEL mirror setup as the other images).
+RUN dnf -y --setopt=install_weak_deps=False install epel-release \
+ && sed -i -e 's|^metalink=|#metalink=|' \
+           -e 's|^#baseurl=https://download.example/pub/epel|baseurl=https://mirrors.cloud.tencent.com/epel|' \
+           /etc/yum.repos.d/epel.repo \
+ && dnf -y --setopt=install_weak_deps=False --enablerepo=powertools,epel install \
+        environment-modules \
+        perl gcc gcc-c++ make binutils glibc-devel bc time \
+        tar gzip bzip2 xz unzip cpio file patch \
+        openssl ca-certificates \
+        git curl wget jq ripgrep fzf tree less which \
+        openssh-clients rsync lsof p7zip \
+        strace gdb htop tmux vim-enhanced \
+        bind-utils iproute net-tools python3-pip \
+        xcb-util xcb-util-wm xcb-util-image xcb-util-keysyms xcb-util-renderutil \
+        libxkbcommon libxkbcommon-x11 \
+ && dnf clean all \
+ && rm -rf /var/cache/dnf
+
+# --- Bun -------------------------------------------------------------------
+# The official image installs Bun as the self-contained
+# /usr/local/bin/bun (glibc >= 2.17, satisfied by the el8 base).  It goes
+# after the tool trees so bumping Bun only redoes this and the layers below.
+# `bunx` is the same binary under the npm-runner name.
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+RUN ln -sf bun /usr/local/bin/bunx \
+ && bun --version
+
+# --- modulefiles, shell helper and default entry point ---------------------
+# modulefiles/ is a copy of ../2025.06/modulefiles (the contexts are separate);
+# keep the two in sync when a tool module changes.
+COPY modulefiles /opt/modulefiles
+COPY --chmod=0755 scripts/eda-shell /usr/local/bin/eda-shell
+
+# /agent is where a Bun agent project is mounted.  The placeholder is what the
+# default entry point finds when nothing is mounted; mounting the project over
+# /agent hides it.
+COPY --chmod=0644 agent/main.ts /agent/main.ts
+
+# --- final checks ----------------------------------------------------------
+# The COPY steps already guarantee the tool trees, so this only checks the
+# inputs that came in as whole trees rather than per-file COPYs: both PDK
+# roots (pristine has no .db, the -dc one does), the three VIP packages, the
+# `module` shell function from a login shell, and the Bun entry point.
+RUN test -f /opt/pdk/versions.json \
+ && test -L /opt/pdk/sky130A \
+ && test -d /opt/pdk/sky130A/libs.ref/sky130_fd_sc_hd/db \
+ && test -f /opt/pdk/pristine/versions.json \
+ && test -L /opt/pdk/pristine/sky130A \
+ && test ! -d /opt/pdk/pristine/sky130A/libs.ref/sky130_fd_sc_hd/db \
+ && test -d /opt/designware/vip/svt/memory_svt/V-2023.12 \
+ && test -d /opt/designware/vip/svt/ecpri_svt/V-2023.12 \
+ && test -x /usr/local/bin/bun \
+ && test -f /agent/main.ts \
+ && bash -lc 'module --version' >/dev/null 2>&1
+
+# The default entry point: the project's main.ts receives everything passed
+# after the image name.  There is no CMD and no shell wrapper, so a caller that
+# wants a shell must replace the entry point (`--entrypoint /bin/bash`).
+WORKDIR /agent
+ENTRYPOINT ["bun", "run", "/agent/main.ts"]

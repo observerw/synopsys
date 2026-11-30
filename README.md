@@ -19,6 +19,7 @@ version, so a new release is a new tag.
 | Tool | Image | Entry point |
 | --- | --- | --- |
 | all tools + desktop | `synopsys/synopsys:2025.06` | `eda-vnc` |
+| all tools + agent runtime | `synopsys/synopsys:2025.06-agent` | `bun run /agent/main.ts` |
 | VCS | `synopsys/vcs:2025.06-SP1`, `:2023.12-SP2` | `vcs` |
 | Verdi | `synopsys/verdi:2025.06-SP1`, `:2023.12-SP2` | `verdi` |
 | Design Compiler | `synopsys/dc:2025.06-SP4`, `:2022.12-SP7-3` | `dc_shell` |
@@ -122,6 +123,29 @@ module avail
 The image already contains `/opt/pdk` (DC `.db` views) and `/opt/pdk/pristine`,
 so the open PDKs need no mount. Environment variables and the `nerdctl`
 equivalent are in [`references/desktop.md`](skills/synopsys/references/desktop.md).
+
+## Agent runtime
+
+`synopsys/synopsys:2025.06-agent` has the same tools, modules, VIP and PDKs as
+the desktop image, without XFCE/KasmVNC, and with the latest Bun installed. Its
+entry point is `bun run /agent/main.ts`, so run it by mounting a Bun agent
+project at `/agent`:
+
+```sh
+nerdctl run -it --rm \
+  -e SNPSLMD_LICENSE_FILE=2700@<service> \
+  -e LM_LICENSE_FILE=2700@<service> \
+  -e HOME=/tmp \
+  -v "$PWD:/agent" \
+  <registry>/synopsys/synopsys:2025.06-agent
+```
+
+Arguments after the image name go to `main.ts`; use `--entrypoint /bin/bash`
+for a shell. There is no desktop, no VNC and no exposed port. The agent selects
+an EDA tool with its module in the same shell command
+(`bash -lc 'module load dc; dc_shell -f run.tcl'`). The mount details,
+module table and Kubernetes Job are in
+[`synopsys/2025.06-agent/README.md`](synopsys/2025.06-agent/README.md).
 
 ## Licenses
 

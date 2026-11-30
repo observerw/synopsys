@@ -4,11 +4,13 @@ Images are `local.io/synopsys/<product>:<version>` and are built by CI from this
 repository. For a single product the tag is the version directory, so a release
 change is a new tag. The assembled `synopsys:2025.06` tag is re-pushed in place
 when a product image it copies changes, so re-check it instead of trusting a
-node's cached copy.
+node's cached copy. `synopsys:2025.06-agent` is the same assembly without the
+desktop stack, plus Bun; the same re-push rule applies.
 
 | Image | Vendor release | Tool and entry point |
 | --- | --- | --- |
 | `local.io/synopsys/synopsys:2025.06` | X-2025.06 | every tool, VIP, open PDKs and a KasmVNC desktop; `eda-vnc` |
+| `local.io/synopsys/synopsys:2025.06-agent` | X-2025.06 | every tool, VIP, open PDKs and Bun, no desktop; `bun run /agent/main.ts` |
 | `local.io/synopsys/vcs:2025.06-SP1` | X-2025.06-SP1 | VCS; `vcs` |
 | `local.io/synopsys/vcs:2023.12-SP2` | X-2023.12-SP2 | VCS; `vcs` |
 | `local.io/synopsys/verdi:2025.06-SP1` | X-2025.06-SP1 | Verdi; `verdi` |
@@ -41,7 +43,9 @@ In a Pod, the same split uses `command`: omit it to start the tool with the
 image arguments, or set `command: ["bash"]` for a shell.
 
 The desktop image has no `ENTRYPOINT`; a command after the image name replaces
-`eda-vnc`.
+`eda-vnc`. The agent image's entry point is `bun run /agent/main.ts`; mount the
+Bun project at `/agent` and pass arguments to `main.ts`, or replace the entry
+point with `--entrypoint /bin/bash` for a shell.
 
 ## Notes
 

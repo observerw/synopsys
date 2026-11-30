@@ -1,0 +1,82 @@
+# Run a Bun agent project in the 2025.06-agent image.
+#
+#   kubectl -n synopsys apply -f synopsys/2025.06-agent/k8s/synopsys-agent-job.yaml
+#   kubectl -n synopsys logs -f job/synopsys-agent
+#
+# The project directory is mounted at /agent, which is the image's working
+# directory and the location of its default entry point (`bun run
+# /agent/main.ts`).  `args` below are forwarded to main.ts; remove them when
+# the project does not take arguments.
+#
+# Change the project hostPath and the PDK hostPath before applying.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: synopsys-agent
+  namespace: synopsys
+  labels:
+    app: synopsys-agent
+    kueue.x-k8s.io/queue-name: synopsys
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 3600
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: synopsys-agent
+        kueue.x-k8s.io/queue-name: synopsys
+    spec:
+      restartPolicy: Never
+      nodeSelector:
+        kubernetes.io/arch: amd64
+      securityContext:
+        runAsUser: 1001
+        runAsGroup: 1001
+      containers:
+        - name: agent
+          image: local.io/synopsys/synopsys:2025.06-agent
+          # The tag is re-assembled in place when a tool image changes, so
+          # re-check it instead of trusting the node's cached copy.
+          imagePullPolicy: Always
+          workingDir: /agent
+          # Everything here goes to main.ts.
+          args: ["--task", "synth"]
+          env:
+            - name: SNPSLMD_LICENSE_FILE
+              value: 2700@license.synopsys.svc.cluster.local
+            - name: LM_LICENSE_FILE
+              value: 2700@license.synopsys.svc.cluster.local
+            # Bun's install cache and any other $HOME write go to /tmp; mount a
+            # volume instead when the cache should survive the pod.
+            - name: HOME
+              value: /tmp
+            - name: BUN_INSTALL_CACHE_DIR
+              value: /tmp/bun-cache
+          volumeMounts:
+            - name: agent
+              mountPath: /agent
+            - name: data
+              mountPath: /data2
+            - name: pdk
+              mountPath: /pdks
+              readOnly: true
+          resources:
+            requests:
+              cpu: "8"
+              memory: 32Gi
+      volumes:
+        - name: agent
+          hostPath:
+            path: /data2/agents/example
+            type: Directory
+        - name: data
+          hostPath:
+            path: /data2
+            type: Directory
+        - name: pdk
+          # Optional: for a flow that references /pdks directly; the image
+          # already bakes /opt/pdk and /opt/pdk/pristine.
+          hostPath:
+            path: /data2/synopsys/pdk/sky130-dc
+            type: Directory
